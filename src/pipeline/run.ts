@@ -16,10 +16,11 @@
 import { randomUUID } from "node:crypto";
 import { fetchPage, type FetchOk, type FetchFail, type FetchResult } from "../steps/fetch";
 import { fromPasted, type PastedInput } from "../steps/pasted";
+import { readSections, fromScreenshot, sumUsage, screenshotGaps, type ScreenshotInput, type SectionRead } from "../steps/screenshot";
 import { classify, type ClassifyOk, type ClassifyFail } from "../steps/classify";
 import { plan as planChecks, type PlanOk, type PlanFail } from "../steps/plan";
 import { runChecks, type ChecksOk, type ChecksFail } from "../steps/checks";
-import { verify, type VerifyOk, type VerifyFail } from "../steps/verify";
+import { verify, oneLevelDown, type VerifyOk, type VerifyFail } from "../steps/verify";
 import { buildReport, type ReportOk, type ReportFail } from "../steps/report";
 import type { CallModel, ModelUsage } from "../lib/model";
 import type { LevelInputs } from "../lib/levels";
@@ -70,6 +71,8 @@ export type RunEvent =
   | { type: "step"; step: StepName; status: "running" }
   /** A real sub-activity line for the running view. Never simulated. */
   | { type: "step"; step: StepName; status: "note"; line: string }
+  /** Screenshot intake: one section of the screenshot has been read (or failed). Arrives in finishing order. */
+  | { type: "step"; step: "fetch"; status: "section"; index: number; total: number; ok: boolean; words: number }
   | { type: "step"; step: "fetch"; status: "done"; result: FetchOkPublic; durationMs: number }
   | { type: "step"; step: "fetch"; status: "failed"; error: FetchFail; durationMs: number }
   | { type: "step"; step: "classify"; status: "done"; result: ClassifyOk; durationMs: number }
@@ -89,6 +92,8 @@ export type RunEvent =
 export interface RunOptions extends LevelInputs {
   /** The fallback intake: pasted text (and screenshots) instead of a link. */
   pasted?: PastedInput;
+  /** The screenshot intake: a full-page screenshot, cut into sections, instead of a link Case Check can't read. */
+  screenshot?: ScreenshotInput;
 }
 
 export interface RunDeps {
@@ -115,16 +120,37 @@ export async function* runPipeline(url: string, options: RunOptions = {}, deps: 
     return { type: "run", status, log };
   };
 
-  // 1. Fetch
+  // 1. Fetch, or read the pasted text, or read the screenshot section by section.
   yield { type: "step", step: "fetch", status: "running" };
-  let fetched: FetchResult = options.pasted ? fromPasted(options.pasted, lim.imageCap) : await fetchPage(url, { limits: lim });
-  log.steps.push({ step: "fetch", durationMs: fetched.durationMs });
+  let fetched: FetchResult;
+  const shotReads: SectionRead[] = [];
+  if (options.screenshot) {
+    const shot = options.screenshot;
+    const total = shot.sections.length;
+    const t1 = Date.now();
+    yield { type: "step", step: "fetch", status: "note", line: activity.fetch.screenshot(total) };
+    for await (const read of readSections(shot.sections, { callModel: deps.callModel, concurrency: lim.screenshotConcurrency })) {
+      shotReads.push(read);
+      yield { type: "step", step: "fetch", status: "section", index: read.index, total, ok: read.ok, words: read.words };
+    }
+    const ms1 = Date.now() - t1;
+    const readOk = shotReads.filter((r) => r.ok);
+    fetched = readOk.length > 0
+      ? fromScreenshot(shotReads, shot, ms1)
+      : { ok: false, requestedUrl: shot.sourceUrl || url, reason: "unexpected", detail: `None of the ${total} screenshot sections could be read: ${shotReads[0]?.error ?? "no sections"}`, durationMs: ms1 };
+    log.steps.push({ step: "fetch", durationMs: ms1, usage: sumUsage(shotReads, ms1) });
+  } else {
+    fetched = options.pasted ? fromPasted(options.pasted, lim.imageCap) : await fetchPage(url, { limits: lim });
+    log.steps.push({ step: "fetch", durationMs: fetched.durationMs });
+  }
   if (!fetched.ok) {
     yield { type: "step", step: "fetch", status: "failed", error: fetched, durationMs: fetched.durationMs };
     yield finish("stopped");
     return;
   }
-  if (options.pasted) {
+  if (options.screenshot) {
+    yield { type: "step", step: "fetch", status: "note", line: activity.fetch.sectionsRead(fetched.narrativeWordCount, shotReads.filter((r) => r.ok).length, shotReads.length) };
+  } else if (options.pasted) {
     yield { type: "step", step: "fetch", status: "note", line: activity.fetch.pasted(fetched.narrativeWordCount, fetched.images.length) };
   } else {
     yield { type: "step", step: "fetch", status: "note", line: activity.fetch.captured(fetched.narrativeWordCount) };
@@ -148,6 +174,7 @@ export async function* runPipeline(url: string, options: RunOptions = {}, deps: 
   // Follow an index page to its only case study when that lives elsewhere (one hop).
   if (
     !options.pasted &&
+    !options.screenshot &&
     classified.classification.page_kind === "portfolio_index" &&
     classified.selectedIndex !== null &&
     classified.classification.case_studies[classified.selectedIndex]?.url &&
@@ -280,6 +307,8 @@ export async function* runPipeline(url: string, options: RunOptions = {}, deps: 
     return;
   }
   log.steps.push({ step: "verify", durationMs: ms5, usage: verified.usage });
+  // Read from a screenshot, every quote is a transcription: hold confidence at medium.
+  if (options.screenshot) capForScreenshot(verified);
   log.claims = { made: verified.claimsMade, surviving: verified.claimsSurviving };
   yield { type: "step", step: "verify", status: "note", line: activity.verify.counts(verified.claimsMade, verified.claimsSurviving) };
   yield { type: "step", step: "verify", status: "done", result: verified, durationMs: ms5 };
@@ -290,7 +319,15 @@ export async function* runPipeline(url: string, options: RunOptions = {}, deps: 
   const pipelineAssumptions: string[] = [];
   if (log.followedTo) pipelineAssumptions.push(`The link was a portfolio page with one case study, so the review ran on that case study's page: ${log.followedTo}.`);
   if (log.selection?.mode === "assumed_only_one") pipelineAssumptions.push("Only one case study was found, so it was reviewed without asking.");
-  const reported = await buildReport({ verified, checks: checked, classification: c, plan: planned.plan, pipelineAssumptions }, { callModel: deps.callModel });
+  const gaps = options.screenshot ? screenshotGaps(shotReads, options.screenshot.omitted ?? 0) : [];
+  if (options.screenshot) {
+    const read = shotReads.filter((r) => r.ok).length;
+    pipelineAssumptions.push(`Read from your full-page screenshot in ${read} section${read === 1 ? "" : "s"}. Quotes are as transcribed, so confidence is at most medium.`);
+  }
+  const reported = await buildReport(
+    { verified, checks: { couldNotJudge: [...gaps, ...checked.couldNotJudge] }, classification: c, plan: planned.plan, pipelineAssumptions },
+    { callModel: deps.callModel },
+  );
   const ms6 = Date.now() - t6;
   if (!reported.ok) {
     log.steps.push({ step: "report", durationMs: ms6 });
@@ -302,6 +339,19 @@ export async function* runPipeline(url: string, options: RunOptions = {}, deps: 
   yield { type: "step", step: "report", status: "done", result: reported, durationMs: ms6 };
 
   yield finish("complete");
+}
+
+/**
+ * Screenshot intake: the page text is a transcription, so a quote matching it
+ * proves only that the transcription says so. Hold every surviving finding at
+ * medium confidence or below, and say why.
+ */
+export function capForScreenshot(verified: VerifyOk): void {
+  for (const f of verified.surviving) {
+    if (f.confidence !== "high") continue;
+    f.confidence = oneLevelDown(f.confidence);
+    f.confidenceReason = [f.confidenceReason, "Read from a screenshot, so the quote is as transcribed."].filter(Boolean).join(" ");
+  }
 }
 
 function safeHost(url: string): string {

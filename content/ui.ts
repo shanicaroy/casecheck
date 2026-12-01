@@ -8,8 +8,86 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 export const ui = {
   header: { newReview: "New review", back: "Back", print: "Print" },
 
+  /** The landing: one white field, level chips, and the Behance card when a Behance link is pasted. */
+  landing: {
+    send: "Start review",
+    howChip: "How it works",
+    targetPicked: (level: string) => `Targeting ${level.toLowerCase()}`,
+    levelMenu: (label: string) => `${label}, choose one`,
+    behance: {
+      title: "Behance doesn't let tools read its pages.",
+      body: "So I'll read your case study the way you see it. Choose one:",
+      shotTitle: "Add a full-page screenshot",
+      shotBody: "Read in sections, top to bottom. Works in any browser.",
+      buttonTitle: "Use the Case Check button",
+      buttonBody: "Open your case study on Behance and click it. It sends what you see.",
+      soon: "Coming soon",
+      profile: "This looks like a profile link. Open the case study you want reviewed first, then paste its link.",
+      pasteInstead: "Paste the text instead",
+    },
+    shot: {
+      preparing: "Cutting your screenshot into sections",
+      sections: (n: number) => (n === 1 ? "Read as one section." : `Long screenshot, read as ${n} sections.`),
+      omitted: (n: number) => (n === 1 ? "The very end won't fit, so it won't be read." : `The last ${n} sections won't fit, so they won't be read.`),
+      remove: "Remove screenshot",
+      add: "Add a screenshot",
+      note: "Text inside the screenshot is read. Visual craft is not judged.",
+      howTo: "How to take one",
+      howToLines: [
+        "Open your case study and scroll to the bottom first, so every image loads.",
+        "Chrome or Edge: press F12, then Ctrl+Shift+P (Cmd+Shift+P on a Mac), type “full size screenshot” and press Enter.",
+        "Firefox: right-click the page, choose Take Screenshot, then Save full page.",
+      ],
+      failed: "That file couldn't be read as an image. Try a PNG or JPEG.",
+      stripLabel: "Sections that will be read",
+      section: (n: number) => `Section ${n}`,
+    },
+  },
+
+  /** The running view, morphed from the landing: the field becomes the progress bar, the chips become the steps. */
+  morph: {
+    chip: { fetch: "Fetch", classify: "Understand", plan: "Plan", checks: "Check twelve things", verify: "Verify", report: "Write" } as Record<string, string>,
+    chipShot: "Read screenshot",
+    readingTitle: "Reading your screenshot",
+    readingSection: (n: number, total: number) => `Reading section ${n} of ${total}`,
+    sectionsDone: (total: number) => `Read all ${total} sections. Now reading the story.`,
+    starting: "Starting at the top of your screenshot",
+    wordsSoFar: (words: number) => `${plural(words, "word")} read so far`,
+    wordsFrom: (words: number, sections: number) => `${plural(words, "word")} read from ${plural(sections, "section")}`,
+    shotsMeta: "Long screenshots take a little longer.",
+    ready: (name: string) => `Your review is ready. The weakest part is ${name.charAt(0).toLowerCase()}${name.slice(1)}.`,
+    readyNone: "Your review is ready. No weak part stood out.",
+    readIt: "Read it",
+    stopped: "The review stopped here.",
+  },
+
+  /** The review: a summary first, then tabs for each section. */
+  review: {
+    tabs: { weak: "The weakest part", fix: "The one fix", reads: "How it reads", inside: "What's inside", next: "Next step" } as Record<string, string>,
+    tabsLabel: "Review sections",
+    weakestIs: (name: string) => `The weakest part is ${name.charAt(0).toLowerCase()}${name.slice(1)}`,
+    noneIs: "No weak part stood out",
+    glance: "Your story at a glance",
+    glanceLabel: (parts: string) => `Your story at a glance: ${parts}`,
+    count: { present: (n: number) => `${n} present`, weak: (n: number) => `${n} weak`, missing: (n: number) => `${n} missing` },
+    weakestTag: "Weakest",
+    /** The nine inventory parts, short enough for one bar segment each. */
+    shortPart: {
+      problem: "Problem", research: "Research", "design decisions": "Decisions", tradeoffs: "Tradeoffs", constraints: "Constraints",
+      "role clarity": "Role", iteration: "Iteration", outcome: "Outcome", learnings: "Learnings",
+    } as Record<string, string>,
+    /** Which inventory part each rubric dimension is about, so the bar can ring the weakest. */
+    dimPart: { A: "problem", C: "research", D: "constraints", E: "iteration", F: "design decisions", G: "role clarity", H: "outcome", I: "learnings" } as Record<string, string>,
+    alsoTitle: "Also worth fixing",
+    criteria: "How Shanica evaluates",
+    newReview: "New review",
+    rerun: "Re-run after edits",
+    readFrom: "Read from your screenshot",
+  },
+
   bubble: {
     pasted: (words: number, shots: number) => `Pasted text, ${plural(words, "word")}${shots ? `, ${plural(shots, "screenshot")}` : ""}`,
+    screenshot: (sections: number) => `Full-page screenshot, ${plural(sections, "section")}`,
     levels: (current: string | null, target: string | null) =>
       current && target ? `${current}, targeting ${target.toLowerCase()}` : target ? `Targeting ${target.toLowerCase()}` : current ? current : "",
   },

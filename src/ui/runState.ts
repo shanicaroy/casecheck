@@ -45,6 +45,8 @@ export interface RunState {
   report: ReportResult | null;
   declined: Declined | null;
   options: { title: string; url: string | null }[] | null;
+  /** Screenshot intake only: which sections have been read so far, and the words they held. */
+  sections: { total: number; done: number[]; failed: number[]; words: number } | null;
   log: RunLog | null;
   error: string | null;
 }
@@ -62,7 +64,7 @@ export function freshState(): RunState {
     lastEventAt: Date.now(),
     finished: null,
     fetch: null, classify: null, plan: null, checks: null, verify: null, report: null,
-    declined: null, options: null, log: null, error: null,
+    declined: null, options: null, sections: null, log: null, error: null,
   };
 }
 
@@ -79,6 +81,17 @@ export function apply(state: RunState, event: StreamEvent) {
   }
   if (event.status === "note") {
     state.lines[event.step].push(event.line);
+    return;
+  }
+  if (event.status === "section") {
+    const s = (state.sections ??= { total: event.total, done: [], failed: [], words: 0 });
+    s.total = event.total;
+    if (event.ok) {
+      s.done = [...s.done, event.index];
+      s.words += event.words;
+    } else {
+      s.failed = [...s.failed, event.index];
+    }
     return;
   }
   if (event.status === "running") {

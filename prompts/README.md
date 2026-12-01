@@ -3,6 +3,9 @@
 Every model-facing prompt, one file per step. The app loads these at run time and sends them as the
 system prompt; it never edits them. Change the wording here without touching `src/`.
 
+- `read-screenshot.md` — step 1 for a screenshot instead of a link (cheap model, with vision). Transcribes
+  one section of a full-page screenshot, word for word, leaving out the site's own interface. Used when
+  a host such as Behance doesn't let tools read its pages.
 - `classify.md` — step 2, Classify (cheap model). Describes what the page is.
 - `checks.md` — step 4, Run checks (strong model, with vision). Produces the twelve findings. The
   rubric text is appended to it. The plan's emphasis and questions are passed in the user message,

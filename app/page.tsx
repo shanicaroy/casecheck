@@ -2,12 +2,12 @@
 
 /**
  * The page: one of six views.
- *   landing   the composer; no header (unchanged)
+ *   landing   the field and level chips; no header. Catches Behance links and takes a screenshot instead
  *   how       how it works (#how)
- *   running   while the pipeline streams, from real per-step events only
+ *   running   while the pipeline streams, from real per-step events only; no header, the field becomes the progress bar
  *   clarify   the link held several case studies; the designer picks one
  *   declined  the page can't be reviewed honestly; says why, offers the paste fallback
- *   report    the review (#report)
+ *   report    the review (#report), with its own top row
  * Where a finished run lands is decided in one place, settle(), from the
  * run's own results. Back, Escape and the browser's back button return to
  * the landing. Owner mode exists only with ?owner in the URL.
@@ -114,8 +114,9 @@ export default function Page() {
     setRequest(req);
     setDeclined(null);
 
-    // A host known to block readers is caught before a doomed run starts.
-    if (!req.pasted && req.url) {
+    // A host known to block readers is caught before a doomed run starts,
+    // unless the designer sent a screenshot of it instead.
+    if (!req.pasted && !req.screenshot && req.url) {
       const blocker = readerBlocker(req.url);
       if (blocker) {
         setRun(null);
@@ -141,7 +142,9 @@ export default function Page() {
         body: JSON.stringify(
           req.pasted
             ? { text: req.pasted.text, images: req.pasted.images, currentLevel: req.currentLevel, targetLevel: req.targetLevel }
-            : { url: req.url, currentLevel: req.currentLevel, targetLevel: req.targetLevel },
+            : req.screenshot
+              ? { sections: req.screenshot.sections, omittedSections: req.screenshot.omitted, sourceUrl: req.url || undefined, currentLevel: req.currentLevel, targetLevel: req.targetLevel }
+              : { url: req.url, currentLevel: req.currentLevel, targetLevel: req.targetLevel },
         ),
         signal: controller.signal,
       });
@@ -169,7 +172,7 @@ export default function Page() {
         setEndedAt(Date.now());
       }
     }
-    if (!controller.signal.aborted) settle(state, req.url);
+    if (!controller.signal.aborted) settle(state, req.screenshot ? undefined : req.url);
   }
 
   /** Where a finished run lands. Anything not listed stays on the running view, which shows it stopped and offers a retry. */
@@ -215,55 +218,70 @@ export default function Page() {
     }
   }
 
+  /** Behance and other blocked hosts: go straight to the paste-the-text route. */
+  function pasteInstead(url: string) {
+    setRequest({ url: normalizeUrl(url) });
+    setRun(null);
+    setDeclined(ui.declined.blocked(readerBlocker(url) ?? "This site"));
+    show("declined");
+  }
+
   const you = request
     ? {
         what: request.pasted
           ? ui.bubble.pasted(words(request.pasted.text), request.pasted.images.length)
-          : displaySource(request.url ?? ""),
+          : request.screenshot
+            ? ui.bubble.screenshot(request.screenshot.sections.length)
+            : displaySource(request.url ?? ""),
         levels: ui.bubble.levels(request.currentLevel ? levelWord(request.currentLevel) : null, request.targetLevel ? levelWord(request.targetLevel) : null),
       }
     : { what: "", levels: "" };
 
   if (view === "landing") {
-    return <Landing onStart={(req) => void start(req)} onHow={() => show("how")} busy={running} problem={problem} />;
+    return <Landing onStart={(req) => void start(req)} onHow={() => show("how")} onPasteInstead={pasteInstead} busy={running} problem={problem} />;
   }
 
   const report = run?.report?.ok ? run.report : null;
-  const source = request?.pasted ? ui.report.pastedHost : run?.fetch?.ok ? displaySource(run.fetch.finalUrl) : displaySource(request?.url ?? "");
+
+  if (view === "running" && run && request) {
+    return (
+      <Running
+        run={run}
+        running={running}
+        startedAt={startedAt}
+        endedAt={endedAt}
+        shots={request.screenshot ? request.screenshot.thumbs : null}
+        onCancel={goBack}
+        onRetry={() => void start(request)}
+        onOpenReport={() => show("report")}
+      />
+    );
+  }
+
+  if (view === "report" && run && report) {
+    return (
+      <Report
+        run={run}
+        reported={report}
+        fromScreenshot={!!request?.screenshot}
+        ownerAvailable={ownerAvailable}
+        ownerOn={ownerOn}
+        onToggleOwner={() => setOwnerOn((v) => !v)}
+        onRerun={() => request && void start(request)}
+        onAnother={goBack}
+      />
+    );
+  }
 
   return (
     <>
       <Header
         onBack={goBack}
         backLabel={view === "how" ? ui.header.back : ui.header.newReview}
-        lined={view === "report"}
-        right={view === "report" ? (
-          <>
-            {ownerAvailable && (
-              <button type="button" className="icon-btn owner-btn" aria-pressed={ownerOn} onClick={() => setOwnerOn((v) => !v)}>Owner</button>
-            )}
-            <button type="button" className="icon-btn" onClick={() => window.print()} aria-label={ui.header.print}>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2V6h11v5.5h-2" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><rect x="4.5" y="9.5" width="7" height="4.5" stroke="currentColor" strokeWidth="1.3" /></svg>
-              <span className="t">{ui.header.print}</span>
-            </button>
-          </>
-        ) : undefined}
       />
       {view === "how" && <How onStart={goBack} />}
-      {view === "running" && run && request && (
-        <Running
-          you={you}
-          run={run}
-          running={running}
-          startedAt={startedAt}
-          endedAt={endedAt}
-          onCancel={goBack}
-          onRetry={() => void start(request)}
-          onOpenReport={() => show("report")}
-        />
-      )}
       {view === "clarify" && run?.options && request && (
-        <Clarify you={you} options={run.options} onChoose={(url) => void start({ ...request, url, pasted: undefined })} onDirect={goBack} />
+        <Clarify you={you} options={run.options} onChoose={(url) => void start({ ...request, url, pasted: undefined, screenshot: undefined })} onDirect={goBack} />
       )}
       {view === "declined" && declined && request && (
         <Declined
@@ -273,9 +291,6 @@ export default function Page() {
           onSubmit={(pasted) => void start({ ...request, pasted })}
           onAnother={goBack}
         />
-      )}
-      {view === "report" && run && report && (
-        <Report run={run} reported={report} source={source} ownerOn={ownerOn} onRerun={() => request && void start(request)} onAnother={goBack} />
       )}
     </>
   );

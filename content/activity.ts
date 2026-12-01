@@ -19,6 +19,9 @@ export const activity = {
     following: (host: string) => `Following the link to the case study on ${host}`,
     pasted: (words: number, images: number) =>
       `Pasted text received: ${words.toLocaleString()} words${images ? `, ${images} screenshot${images === 1 ? "" : "s"}` : ""}`,
+    screenshot: (sections: number) => `Screenshot received: ${sections} section${sections === 1 ? "" : "s"} to read, top to bottom`,
+    sectionsRead: (words: number, read: number, total: number) =>
+      `Read ${read === total ? `all ${total}` : `${read} of ${total}`} section${total === 1 ? "" : "s"}: ${words.toLocaleString()} words of narrative`,
   },
   classify: {
     caseStudy: (title: string) => `Case study: ${title}`,

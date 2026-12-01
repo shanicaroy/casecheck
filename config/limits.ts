@@ -24,6 +24,10 @@ export const limits = {
   imageShotMs: envInt("CASECHECK_IMAGE_SHOT_MS", 2500),
   /** Stop capturing images once this much time has gone on them, keeping what we have. */
   imageBudgetMs: envInt("CASECHECK_IMAGE_BUDGET_MS", 12_000),
+  /** Screenshot intake: at most this many sections of one long screenshot are read. Mirrored in src/ui/tiles.ts. */
+  screenshotSectionCap: envInt("CASECHECK_SCREENSHOT_SECTION_CAP", 12),
+  /** Screenshot intake: this many sections are read at once. */
+  screenshotConcurrency: envInt("CASECHECK_SCREENSHOT_CONCURRENCY", 4),
 };
 
 export type Limits = typeof limits;

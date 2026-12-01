@@ -464,3 +464,39 @@ shrunk desktop page:
   screen, so nothing moves there.
 
 No copy, rubric or scoring change; CSS and the viewport export only.
+
+## 2026-12-01 · Round 2 UI ("Morph") and the Behance screenshot route
+
+**Shipped the round-2 picks from the clean-direction canvas.** Landing: the Morph layout with a white
+field and white level chips (menus, not native selects); the field's border turns to the brand
+gradient on focus. Running: the field becomes the progress bar (moving gradient border, white inside,
+no colour band), the chips become the six steps, and the done state is a green tick. Review: iteration
+3, "your story at a glance first": the nine story parts as a bar (present solid, weak striped, missing
+outlined, so it reads without colour), the weakest one ringed, then five tabs. Secondary issues moved
+into "What's inside"; limits, assumptions, the criteria and the Shanica card moved into "Next step".
+Printing shows every tab.
+
+**Behance is caught at paste time, and a full-page screenshot is read instead.** Behance's terms
+forbid automated access, so Case Check never fetches it. When a Behance link is pasted, the send
+button stays off and a card offers the routes that work: add a full-page screenshot, or paste the
+text. A profile link gets told to open the case study first.
+
+How the screenshot is read:
+- The browser cuts it into 1000 × 1200 sections with a 60px overlap (`src/ui/tiles.ts`), after
+  trimming plain side margins. At most 12 sections; a longer screenshot is narrowed (to no less than
+  700px) before its end is dropped, because the end usually holds the outcome and the learnings.
+  Anything still dropped is named in the review's limits.
+- The server reads each section with the cheap vision model, four at a time
+  (`src/steps/screenshot.ts`, `prompts/read-screenshot.md`), and streams a `section` event as each one
+  lands, so the running view ticks sections off for real.
+- The transcriptions are joined in page order and de-duplicated (the overlap repeats lines), then the
+  six steps run unchanged on that text. The section images are not passed to the checks.
+- Every surviving finding is held at medium confidence or below, because a quote that matches a
+  transcription proves only what the transcription says. The review says so in its assumptions.
+- Bracketed lines the reader adds for images ("[Image: wireframes]") don't count toward the thin floor.
+
+**The Case Check button (a browser extension) is shown as "Coming soon".** It needs its own build
+and a Chrome Web Store listing, so it is not part of this release.
+
+Tests: `test/screenshot.test.ts` (reading, stitching, the confidence cap, failed and dropped
+sections) and `test/tiles.test.ts` (where cuts fall, margin trimming, narrowing to fit).

@@ -1,15 +1,19 @@
 "use client";
 
 /**
- * The review, as a calm document (contract §14 order, v0.3 disclosure):
- *   verification line · the weakest part (reasoning one expansion away) ·
- *   the one fix · how it reads, on a level ladder · what's inside · secondary
- *   issues · limits and assumptions · where Case Check stops · the criteria.
- * No gradient here except the mark: the review is finished, so nothing moves.
- * Status reads by shape as well as colour. Owner mode (only with ?owner)
- * adds the telemetry panel under the verification line.
+ * The review (round 2, iteration 3: "your story at a glance first").
+ *
+ * Top: the weakest part as the headline, then a bar of the nine story parts,
+ * coloured present, weak or missing, with the weakest one ringed, and the
+ * verification line. Below: five tabs that switch the section in view, in the
+ * §14 order: the weakest part, the one fix, how it reads, what's inside, and
+ * the next step (where Case Check stops, its limits and assumptions, and the
+ * criteria it used). All panels are in the page, so printing shows them all.
+ *
+ * Status reads by shape as well as colour (solid, striped, outlined). Owner
+ * mode (only with ?owner) adds the telemetry panel under the summary.
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { copy } from "@/content/copy";
 import { ui } from "@/content/ui";
 import dimensions from "@/rubric/dimensions.json";
@@ -18,59 +22,40 @@ import type { ReportOk } from "@/src/steps/report";
 import type { SurvivingFinding } from "@/src/steps/verify";
 import { LEVELS } from "@/src/lib/levels";
 import { capital, levelWord } from "@/src/ui/format";
-import { Glyph, Tick, Chevron, toGlyph } from "@/components/Glyph";
+import { Tick, Chevron } from "@/components/Glyph";
 import { Mark } from "@/components/Mark";
 
-const SECTIONS = [
-  ["weakest", "The weakest part"],
-  ["fix", "The one fix"],
-  ["reads", "How it reads"],
-  ["inside", "What's inside"],
-  ["secondary", "Secondary issues"],
-  ["limits", "Limits and assumptions"],
-  ["next", "Next step"],
-  ["how", "How Shanica evaluates"],
-] as const;
+const TABS = ["weak", "fix", "reads", "inside", "next"] as const;
+type Tab = (typeof TABS)[number];
 
-export function Report({ run, reported, source, ownerOn, onRerun, onAnother }: {
+export function Report({ run, reported, fromScreenshot, ownerAvailable, ownerOn, onToggleOwner, onRerun, onAnother }: {
   run: RunState;
   reported: ReportOk;
-  source: string;
+  fromScreenshot: boolean;
+  ownerAvailable: boolean;
   ownerOn: boolean;
+  onToggleOwner: () => void;
   onRerun: () => void;
   onAnother: () => void;
 }) {
   const r = reported.report;
   const c = copy.report;
   const u = ui.report;
-  const railRef = useRef<HTMLElement>(null);
-  const [active, setActive] = useState("weakest");
+  const rv = ui.review;
+  const [tab, setTab] = useState<Tab>("weak");
   const [answer, setAnswer] = useState<"yes" | "not_quite" | null>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const classify = run.classify && run.classify.ok ? run.classify : null;
-  const classification = classify?.classification ?? null;
   const plan = run.plan && run.plan.ok ? run.plan.plan : null;
   const verified = run.verify && run.verify.ok ? run.verify : null;
-  const title =
-    (classify && classify.selectedIndex !== null && classification?.case_studies[classify.selectedIndex]?.title) ||
-    classification?.case_studies[0]?.title ||
-    c.untitled;
   const winner: SurvivingFinding | null = r.weakest_part && verified ? verified.surviving.find((f) => f.id === r.weakest_part!.id) ?? null : null;
   const planned = winner && plan ? plan.dimensions.find((d) => d.id === winner.id) ?? null : null;
   const target = levelWord(r.reads_as.target);
   const byId = new Map(dimensions.map((d) => [d.id, d]));
-
-  // The rail follows the section in view.
-  useEffect(() => {
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const en of entries) if (en.isIntersecting) setActive(en.target.id.replace("s-", ""));
-      },
-      { rootMargin: "-20% 0px -70% 0px" },
-    );
-    document.querySelectorAll("[data-section]").forEach((s) => io.observe(s));
-    return () => io.disconnect();
-  }, []);
+  const weakestPart = r.weakest_part ? rv.dimPart[r.weakest_part.id] ?? null : null;
+  const counts = { present: 0, weak: 0, missing: 0 };
+  for (const i of r.inventory) counts[i.status] += 1;
+  const v = r.verification;
 
   function send(a: "yes" | "not_quite") {
     setAnswer(a);
@@ -78,201 +63,234 @@ export function Report({ run, reported, source, ownerOn, onRerun, onAnother }: {
     void fetch("/api/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: run.log.runId, answer: a }) }).catch(() => {});
   }
 
-  const shape = classification ? u.storyShape[classification.problem_type] : "";
-  const levelsFact = plan
-    ? plan.levels.currentSource === "stated" ? `${levelWord(plan.levels.current)}, targeting ${target.toLowerCase()}` : `Targeting ${target.toLowerCase()}`
-    : "";
-  const v = r.verification;
+  function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const i = TABS.indexOf(tab);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+    setTab(TABS[next]);
+    tabRefs.current[next]?.focus();
+  }
+
+  const panel = (id: Tab) => ({ id: `p-${id}`, role: "tabpanel" as const, "aria-labelledby": `t-${id}`, hidden: tab !== id, className: "rv-panel" });
 
   return (
-    <main className="report2">
-      <nav className="rail2" aria-label="Sections" ref={railRef}>
-        {SECTIONS.map(([id, label]) => (
-          <a key={id} href={`#s-${id}`} className={active === id ? "active" : undefined}>{label}</a>
-        ))}
-      </nav>
+    <main className="rv">
+      <div className="rv-aurora" aria-hidden="true"><span className="a1" /><span className="a2" /><span className="a3" /></div>
 
-      <article className="doc2">
-        {source && <div className="host">{source}</div>}
-        <h1>{title}</h1>
-        {(shape || levelsFact) && (
-          <div className="facts">
-            {shape && <span className="pill">{shape}</span>}
-            {levelsFact && <span className="pill">{levelsFact}</span>}
-          </div>
-        )}
-        <div className="verify-strip">
-          <ShieldIcon />
-          <span>
-            {v.dropped ? <><b>{u.verifiedStrong(v.verified, v.made)}</b>{u.verifiedRest(v.dropped)}</> : <b>{u.verifiedAll(v.made)}</b>}
-          </span>
+      <header className="rv-top">
+        <button type="button" className="icon-btn" onClick={onAnother} aria-label={rv.newReview}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+          <span className="t">{rv.newReview}</span>
+        </button>
+        <div className="right">
+          {ownerAvailable && <button type="button" className="icon-btn owner-btn" aria-pressed={ownerOn} onClick={onToggleOwner}>Owner</button>}
+          <button type="button" className="icon-btn" onClick={() => window.print()} aria-label={ui.header.print}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2V6h11v5.5h-2" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><rect x="4.5" y="9.5" width="7" height="4.5" stroke="currentColor" strokeWidth="1.3" /></svg>
+            <span className="t">{ui.header.print}</span>
+          </button>
+          <button type="button" className="icon-btn" onClick={onRerun} aria-label={rv.rerun}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <span className="t">{rv.rerun}</span>
+          </button>
         </div>
+      </header>
+
+      <div className="rv-col">
+        <div className="rv-mark" aria-hidden="true"><div className="halo" /><Mark id="review" /></div>
+        <p className="rv-kicker">{r.weakest_part ? rv.weakestIs(r.weakest_part.name) : rv.noneIs}</p>
+        <h1>{r.weakest_part ? r.weakest_part.headline : c.noWeakest}</h1>
+
+        <section className="glance" aria-label={rv.glance}>
+          <div className="glance-head">
+            <span className="t">{rv.glance}</span>
+            <span className="legend">
+              <span><i className="sw present" />{rv.count.present(counts.present)}</span>
+              <span><i className="sw weak" />{rv.count.weak(counts.weak)}</span>
+              <span><i className="sw missing" />{rv.count.missing(counts.missing)}</span>
+            </span>
+          </div>
+          <ol className="bar" aria-label={rv.glanceLabel(r.inventory.map((i) => `${i.part} ${c.statusWord[i.status].toLowerCase()}${i.part === weakestPart ? `, ${rv.weakestTag.toLowerCase()}` : ""}`).join(", "))}>
+            {r.inventory.map((i) => {
+              const key = i.part === weakestPart;
+              return (
+                <li key={i.part} className={key ? "key" : undefined} aria-hidden="true">
+                  <span className={`seg ${i.status}`} />
+                  <span className="nm">{rv.shortPart[i.part] ?? capital(i.part)}</span>
+                  {key && <span className="tag">{rv.weakestTag}</span>}
+                </li>
+              );
+            })}
+          </ol>
+          <p className="glance-foot">
+            <ShieldIcon />
+            <span>{v.dropped ? `${u.verifiedStrong(v.verified, v.made)}${u.verifiedRest(v.dropped)}` : u.verifiedAll(v.made)}</span>
+          </p>
+        </section>
 
         {ownerOn && <Owner run={run} reported={reported} />}
 
-        <section className="card" id="s-weakest" data-section style={{ marginTop: 40 }}>
-          <div className="card-head">
-            <div className="label">{c.rail.weakest}</div>
-            {r.weakest_part && <span className="pill outline"><Glyph kind={toGlyph(winner?.verdict ?? "weak")} />{r.weakest_part.name}</span>}
-          </div>
-          {r.weakest_part ? (
-            <>
-              <h2>{r.weakest_part.headline}</h2>
-              <p className="lead">{r.weakest_part.why_weak}</p>
-              <figure className="quote2">
-                {r.weakest_part.evidence.kind === "quote" ? (
-                  <>
-                    <blockquote>{`“${r.weakest_part.evidence.text}”`}</blockquote>
-                    <figcaption><Tick />{u.foundOnPage}</figcaption>
-                  </>
-                ) : (
-                  <blockquote>{c.restsOnImage(r.weakest_part.evidence.index, r.weakest_part.evidence.note)}</blockquote>
+        <div className="seg-tabs" role="tablist" aria-label={rv.tabsLabel} onKeyDown={onTabKey}>
+          {TABS.map((id, i) => (
+            <button
+              key={id}
+              ref={(el) => { tabRefs.current[i] = el; }}
+              id={`t-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              aria-controls={`p-${id}`}
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => setTab(id)}
+            >
+              {rv.tabs[id]}
+            </button>
+          ))}
+        </div>
+
+        <div className="rv-card">
+          <section {...panel("weak")}>
+            <h2 className="print-only">{rv.tabs.weak}</h2>
+            {r.weakest_part ? (
+              <>
+                <p className="lead2">{r.weakest_part.why_weak}</p>
+                <figure className="quote3">
+                  <span className="qm" aria-hidden="true">“</span>
+                  {r.weakest_part.evidence.kind === "quote" ? (
+                    <>
+                      <blockquote>{r.weakest_part.evidence.text}</blockquote>
+                      <figcaption><Tick />{fromScreenshot ? rv.readFrom : u.foundOnPage}</figcaption>
+                    </>
+                  ) : (
+                    <blockquote>{c.restsOnImage(r.weakest_part.evidence.index, r.weakest_part.evidence.note)}</blockquote>
+                  )}
+                </figure>
+                {winner?.verdict === "not_on_this_page" && <p className="muted2">{c.notOnThisPage}</p>}
+                <div className="cols2">
+                  <div><h3>{c.whyMatters}</h3><p>{r.weakest_part.why_it_matters}</p></div>
+                  <div><h3>{c.whyFirst}</h3><p>{r.weakest_part.why_it_outranks}</p></div>
+                </div>
+                {winner && (
+                  <details className="why2">
+                    <summary><span className="grow">{c.reasoning.summary}</span><Chevron /></summary>
+                    <dl className="kv">
+                      <div><dt>{c.reasoning.dimension}</dt><dd>{winner.name}</dd></div>
+                      {planned && (
+                        <div><dt>Where the plan pressed</dt><dd>{planned.emphasis === "press_hard" ? c.reasoning.pressed(planned.reason) : planned.emphasis === "light" ? c.reasoning.light(planned.reason) : c.reasoning.normal(planned.reason)}</dd></div>
+                      )}
+                      <div><dt>{c.reasoning.question}</dt><dd>{winner.question ?? c.reasoning.noQuestion}</dd></div>
+                      <div><dt>{c.reasoning.confidence}</dt><dd>{capital(winner.confidence)}.{winner.confidenceReason ? ` ${winner.confidenceReason}` : ""}</dd></div>
+                      <div><dt>{c.reasoning.verified}</dt><dd>{winner.evidence.kind === "image" ? c.reasoning.imageRead(winner.evidence.index) : winner.verification === "supports" ? c.reasoning.quoteFound : c.reasoning.quotePartial}</dd></div>
+                    </dl>
+                  </details>
                 )}
-              </figure>
-              {winner?.verdict === "not_on_this_page" && <p className="muted">{c.notOnThisPage}</p>}
-              <div className="cols">
-                <div><h4>{c.whyMatters}</h4><p>{r.weakest_part.why_it_matters}</p></div>
-                <div><h4>{c.whyFirst}</h4><p>{r.weakest_part.why_it_outranks}</p></div>
-              </div>
-              {winner && (
-                <details className="why">
-                  <summary><span className="grow">{c.reasoning.summary}</span><Chevron /></summary>
-                  <dl className="kv">
-                    <div><dt>{c.reasoning.dimension}</dt><dd>{winner.name}</dd></div>
-                    {planned && (
-                      <div><dt>Where the plan pressed</dt><dd>{planned.emphasis === "press_hard" ? c.reasoning.pressed(planned.reason) : planned.emphasis === "light" ? c.reasoning.light(planned.reason) : c.reasoning.normal(planned.reason)}</dd></div>
-                    )}
-                    <div><dt>{c.reasoning.question}</dt><dd>{winner.question ?? c.reasoning.noQuestion}</dd></div>
-                    <div><dt>{c.reasoning.confidence}</dt><dd>{capital(winner.confidence)}.{winner.confidenceReason ? ` ${winner.confidenceReason}` : ""}</dd></div>
-                    <div><dt>{c.reasoning.verified}</dt><dd>{winner.evidence.kind === "image" ? c.reasoning.imageRead(winner.evidence.index) : winner.verification === "supports" ? c.reasoning.quoteFound : c.reasoning.quotePartial}</dd></div>
-                  </dl>
-                </details>
-              )}
-            </>
-          ) : (
-            <>
-              <h2>{c.noWeakest}</h2>
-              <p className="lead">{c.noWeakestBody}</p>
-            </>
-          )}
-        </section>
-
-        <section className="card soft" id="s-fix" data-section style={{ marginTop: 20 }}>
-          <div className="card-head">
-            <div className="label">{c.rail.fix}</div>
-            {r.one_fix && <span className="pill white">{u.fixTag}</span>}
-          </div>
-          {r.one_fix ? (
-            <>
-              <h3>{r.one_fix.text}</h3>
-              <p className="lead">{r.one_fix.detail}</p>
-              <p className="muted">{c.fixFrame(target.toLowerCase())}</p>
-            </>
-          ) : <h3>{c.noFix}</h3>}
-        </section>
-
-        <section className="sec2" id="s-reads" data-section>
-          <div className="label">{c.rail.reads}</div>
-          <div className="reads-head">
-            <h3>{r.reads_as.level === "unclear" ? u.readsUnclear : `${u.readsLabel} ${levelWord(r.reads_as.level).toLowerCase()}`}</h3>
-            {r.reads_as.level !== "unclear" && <span className="pill">{u.confidence[r.reads_as.confidence] ?? capital(r.reads_as.confidence)}</span>}
-          </div>
-          <Ladder reads={r.reads_as.level} target={r.reads_as.target} />
-          <p className="lead" style={{ marginTop: 24 }}>{r.reads_as.what_is_missing || c.nothingMissing(target.toLowerCase())}</p>
-          <p className="muted" style={{ marginTop: 10 }}>{c.readsEstimate}</p>
-        </section>
-
-        <section className="sec2" id="s-inside" data-section>
-          <div className="label">{c.rail.inside}</div>
-          <h3>{c.insideTitle}</h3>
-          <div className="inv">
-            {r.inventory.map((i) => (
-              <div className="inv-row" key={i.part}>
-                <div className="part">{capital(i.part)}</div>
-                <div className="stat"><Glyph kind={toGlyph(i.status)} />{c.statusWord[i.status]}</div>
-                <div className={`ev${i.evidence ? "" : " none"}`}>{i.evidence ? `“${i.evidence}”` : c.noEvidence}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="sec2" id="s-secondary" data-section>
-          <div className="label">{c.rail.secondary}</div>
-          <h3>{c.secondaryTitle}</h3>
-          {r.secondary.length === 0 ? <p className="muted">{c.secondaryNone}</p> : (
-            <div className="list2">
-              {r.secondary.map((s) => <div key={s.id}><b>{s.name}</b><span>{s.note}</span></div>)}
-            </div>
-          )}
-        </section>
-
-        <section className="sec2" id="s-limits" data-section>
-          <div className="label">{c.rail.limits}</div>
-          <div className="limits2">
-            <div>
-              <h4>{c.couldNot}</h4>
-              {r.could_not_judge.map((t, i) => <p key={i}>{t}</p>)}
-            </div>
-            <div>
-              <h4>{c.assumptions}</h4>
-              {r.assumptions.length === 0 ? <p>{c.noAssumptions}</p> : r.assumptions.map((a, i) => <p key={i}>{a}</p>)}
-            </div>
-          </div>
-        </section>
-
-        <section className="stops-card" id="s-next" data-section>
-          <div className="top">
-            <Mark id="stops" />
-            <div>
-              <h3>{c.stopsTitle}</h3>
-              <p>{c.stopsBody}</p>
-            </div>
-          </div>
-          <div className="acts">
-            <a className="b-primary" href={c.requestHref}>{c.request}</a>
-            <button type="button" className="b-secondary" onClick={onRerun}>{c.rerun}</button>
-            <button type="button" className="b-link" onClick={onAnother}>{c.another}</button>
-          </div>
-          <div className="fb">
-            <span>{answer ? u.feedbackThanks : u.feedbackQ}</span>
-            {!answer && (
-              <div className="btns">
-                <button type="button" className="pill-btn" onClick={() => send("yes")}>{u.feedbackYes}</button>
-                <button type="button" className="pill-btn" onClick={() => send("not_quite")}>{u.feedbackNo}</button>
-              </div>
+              </>
+            ) : (
+              <p className="lead2">{c.noWeakestBody}</p>
             )}
-          </div>
-        </section>
+          </section>
 
-        <section className="sec2" id="s-how" data-section>
-          <div className="label">{c.rail.how}</div>
-          <h3>{c.howTitle}</h3>
-          <p className="muted" style={{ fontSize: 15, marginTop: 10 }}>{c.howLede}</p>
-          <div className="crits">
-            {c.howOrder.map((id) => {
-              const d = byId.get(id)!;
-              return (
-                <details className="crit" key={id}>
-                  <summary>
-                    <span className="grow">{c.howShortNames[id] ?? d.name}</span>
-                    {d.star && <span className="w">{copy.landing.brain.weighted.replace(/^./, (m) => m.toUpperCase())}</span>}
-                    {"alwaysLight" in d && d.alwaysLight && <span className="w">{u.lightRead}</span>}
-                    <Chevron />
-                  </summary>
-                  <div className="txt">{c.howLines[id as keyof typeof c.howLines]}</div>
-                </details>
-              );
-            })}
-          </div>
-        </section>
+          <section {...panel("fix")}>
+            <h2 className="print-only">{rv.tabs.fix}</h2>
+            {r.one_fix ? (
+              <>
+                <span className="tag-pill present"><TickSmall />{u.fixTag}</span>
+                <p className="fix-t">{r.one_fix.text}</p>
+                <p className="lead2">{r.one_fix.detail}</p>
+                <p className="muted2">{c.fixFrame(target.toLowerCase())}</p>
+              </>
+            ) : <p className="fix-t">{c.noFix}</p>}
+          </section>
 
-        <p className="doc-foot">{u.footer}</p>
-      </article>
+          <section {...panel("reads")}>
+            <h2 className="print-only">{rv.tabs.reads}</h2>
+            <div className="reads2">
+              <p className="fix-t">{r.reads_as.level === "unclear" ? u.readsUnclear : `${u.readsLabel} ${levelWord(r.reads_as.level).toLowerCase()}`}</p>
+              {r.reads_as.level !== "unclear" && <span className="tag-pill">{u.confidence[r.reads_as.confidence] ?? capital(r.reads_as.confidence)}</span>}
+            </div>
+            <Ladder reads={r.reads_as.level} target={r.reads_as.target} />
+            <p className="lead2">{r.reads_as.what_is_missing || c.nothingMissing(target.toLowerCase())}</p>
+            <p className="muted2">{c.readsEstimate}</p>
+          </section>
+
+          <section {...panel("inside")}>
+            <h2 className="print-only">{rv.tabs.inside}</h2>
+            <div className="inv2">
+              {r.inventory.map((i) => (
+                <div className="row" key={i.part}>
+                  <span className="part">{capital(i.part)}</span>
+                  <span className="st"><span className={`tag-pill ${i.status}`}>{c.statusWord[i.status]}</span></span>
+                  <span className={`ev${i.evidence ? "" : " none"}`}>{i.evidence ? `“${i.evidence}”` : c.noEvidence}</span>
+                </div>
+              ))}
+            </div>
+            {r.secondary.length > 0 && (
+              <>
+                <h3 className="sub">{rv.alsoTitle}</h3>
+                <div className="also">
+                  {r.secondary.map((s) => <div key={s.id}><b>{s.name}</b><span>{s.note}</span></div>)}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section {...panel("next")}>
+            <h2 className="print-only">{rv.tabs.next}</h2>
+            <div className="stops2">
+              <span className="mk" aria-hidden="true"><Mark id="stops" /></span>
+              <div>
+                <p className="fix-t small">{c.stopsTitle}</p>
+                <p className="lead2">{c.stopsBody}</p>
+              </div>
+            </div>
+            <div className="acts2">
+              <a className="b-round" href={c.requestHref}>{c.request}</a>
+              <button type="button" className="b-round ghost" onClick={onRerun}>{c.rerun}</button>
+            </div>
+            <div className="limits3">
+              <div>
+                <h3>{c.couldNot}</h3>
+                <ul>{r.could_not_judge.map((t, i) => <li key={i}>{t}</li>)}</ul>
+              </div>
+              <div>
+                <h3>{c.assumptions}</h3>
+                <ul>{r.assumptions.length === 0 ? <li>{c.noAssumptions}</li> : r.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul>
+              </div>
+            </div>
+            <div className="fb2">
+              <span>{answer ? u.feedbackThanks : u.feedbackQ}</span>
+              {!answer && (
+                <div className="btns">
+                  <button type="button" className="pill-btn" onClick={() => send("yes")}>{u.feedbackYes}</button>
+                  <button type="button" className="pill-btn" onClick={() => send("not_quite")}>{u.feedbackNo}</button>
+                </div>
+              )}
+            </div>
+            <details className="crits2">
+              <summary><span className="grow">{rv.criteria}</span><Chevron /></summary>
+              <p className="muted2">{c.howLede}</p>
+              <div className="crit-list">
+                {c.howOrder.map((id) => {
+                  const d = byId.get(id)!;
+                  return (
+                    <div className="crit2" key={id}>
+                      <b>{c.howShortNames[id] ?? d.name}{d.star && <i>{copy.landing.brain.weighted}</i>}</b>
+                      <span>{c.howLines[id as keyof typeof c.howLines]}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          </section>
+        </div>
+
+        <p className="rv-foot">{u.footer}</p>
+      </div>
     </main>
   );
 }
 
-/** Five stops, student to lead: a filled dot where the page reads, a ring at the target, the gap between them in black. */
+/** Five stops, student to lead: a filled dot where the page reads, a ring at the target, the gap between them in the brand gradient. */
 function Ladder({ reads, target }: { reads: string; target: string }) {
   const u = ui.report;
   const at = (l: string) => LEVELS.indexOf(l as (typeof LEVELS)[number]);
@@ -284,7 +302,7 @@ function Ladder({ reads, target }: { reads: string; target: string }) {
   return (
     <div className="ladder" role="img" aria-label={label}>
       <div className="track" />
-      {lo >= 0 && hi > lo && <div className="span" style={{ left: `${lo * 20 + 10}%`, width: `${(hi - lo) * 20}%` }} />}
+      {lo >= 0 && hi > lo && <div className="span grad" style={{ left: `${lo * 20 + 10}%`, width: `${(hi - lo) * 20}%` }} />}
       <div className="stops">
         {LEVELS.map((l, i) => {
           const isNow = i === ri;
@@ -353,11 +371,17 @@ function Owner({ run, reported }: { run: RunState; reported: ReportOk }) {
   );
 }
 
+function TickSmall() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2l2.2 2.2L9.5 3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  );
+}
+
 function ShieldIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <path d="M10 2l6.5 2.6v4.8c0 4-2.8 7.2-6.5 8.6-3.7-1.4-6.5-4.6-6.5-8.6V4.6L10 2z" stroke="var(--present)" strokeWidth="1.5" strokeLinejoin="round" />
-      <path d="M7 10.2l2.2 2.2L13.4 8" stroke="var(--present)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M10 2l6.5 2.6v4.8c0 4-2.8 7.2-6.5 8.6-3.7-1.4-6.5-4.6-6.5-8.6V4.6L10 2z" stroke="var(--present)" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M7 10.2l2.2 2.2L13.4 8" stroke="var(--present)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
